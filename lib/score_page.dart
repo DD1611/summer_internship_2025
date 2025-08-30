@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart'; // Added for LogicalKeyboardKey
 import 'scorecard_page.dart';
 
 class ScorePage extends StatefulWidget {
@@ -155,7 +156,7 @@ class _ScorePageState extends State<ScorePage> {
     if (isMatchOver) return;
 
     setState(() {
-      _recordAction();
+      _recordAction('Added $runs run(s)');
       final batter = _currentBatterStats();
       batter.runs += runs;
       batter.balls += 1;
@@ -228,7 +229,7 @@ class _ScorePageState extends State<ScorePage> {
     }
 
     setState(() {
-      _recordAction();
+      _recordAction('Wicket: $type');
       final batter = _currentBatterStats();
       batter.isOut = true;
       batter.balls += 1;
@@ -286,7 +287,7 @@ class _ScorePageState extends State<ScorePage> {
     if (isMatchOver) return;
 
     setState(() {
-      _recordAction();
+      _recordAction('Wide + $runs run(s)');
       final String bk = _currentBowlingTeam() + ':' + currentBowler;
       if (currentBattingTeam == widget.teamA) {
         teamAScore += 1 + runs;
@@ -310,7 +311,7 @@ class _ScorePageState extends State<ScorePage> {
     if (isMatchOver) return;
 
     setState(() {
-      _recordAction();
+      _recordAction('No Ball + $runs run(s)');
       if (runs > 0 && fromBat) {
         final batter = _currentBatterStats();
         batter.runs += runs; // NB runs credited to batter
@@ -339,7 +340,7 @@ class _ScorePageState extends State<ScorePage> {
     if (isMatchOver) return;
 
     setState(() {
-      _recordAction();
+      _recordAction('Bye: $runs run(s)');
       final batter = _currentBatterStats();
       batter.balls += 1; // Byes consume a legal ball
       if (currentBattingTeam == widget.teamA) {
@@ -364,7 +365,7 @@ class _ScorePageState extends State<ScorePage> {
     if (isMatchOver) return;
 
     setState(() {
-      _recordAction();
+      _recordAction('Leg Bye: $runs run(s)');
       final batter = _currentBatterStats();
       batter.balls += 1; // Leg byes consume a legal ball
       if (currentBattingTeam == widget.teamA) {
@@ -418,8 +419,15 @@ class _ScorePageState extends State<ScorePage> {
     });
   }
 
-  void _recordAction() {
+  void _recordAction([String? actionDescription]) {
+    // Limit history to prevent memory issues
+    if (history.length >= 50) {
+      history.removeAt(0);
+    }
+
     Map<String, dynamic> action = {
+      'timestamp': DateTime.now(),
+      'description': actionDescription ?? 'Action',
       'teamAScore': teamAScore,
       'teamBScore': teamBScore,
       'teamAWickets': teamAWickets,
@@ -482,8 +490,10 @@ class _ScorePageState extends State<ScorePage> {
   void _undoAction() {
     if (history.isEmpty) return;
 
+    Map<String, dynamic> lastAction = history.removeLast();
+    String undoneAction = lastAction['description'] ?? 'Action';
+
     setState(() {
-      Map<String, dynamic> lastAction = history.removeLast();
       teamAScore = lastAction['teamAScore'];
       teamBScore = lastAction['teamBScore'];
       teamAWickets = lastAction['teamAWickets'];
@@ -543,6 +553,22 @@ class _ScorePageState extends State<ScorePage> {
         ..clear()
         ..addAll(List<String>.from(lastAction['battingOrderTeamB']));
     });
+
+    // Show snackbar with undone action
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Undone: $undoneAction'),
+        duration: const Duration(seconds: 2),
+        action: SnackBarAction(
+          label: 'Redo',
+          onPressed: () {
+            // Add the action back to history (redo functionality)
+            history.add(lastAction);
+            setState(() {});
+          },
+        ),
+      ),
+    );
   }
 
   void _endInning() {
@@ -687,50 +713,93 @@ class _ScorePageState extends State<ScorePage> {
     final int battingOvers = isTeamABatting ? teamAOvers : teamBOvers;
     final int battingBalls = isTeamABatting ? teamABalls : teamBBalls;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Scoring'),
-        actions: [
-          IconButton(
-              icon: const Icon(Icons.insert_chart_outlined),
-              onPressed: _openScorecard),
-          IconButton(
-              icon: const Icon(Icons.restart_alt), onPressed: _resetScores),
-        ],
-      ),
-      body: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildTopScoreboard(
-              battingTeam: currentBattingTeam,
-              bowlingTeam: isTeamABatting ? widget.teamB : widget.teamA,
-              score: battingScore,
-              wickets: battingWkts,
-              overs: battingOvers,
-              balls: battingBalls,
-            ),
-            _buildTargetInfo(
-                runsNeeded: runsNeeded, ballsRemaining: ballsRemaining),
-            _buildCurrentOverTimeline(),
-            _buildCurrentParticipants(),
-            if (isMatchOver)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12.0),
-                child: Text(
-                  matchResult,
-                  style: const TextStyle(
-                      fontSize: 20, fontWeight: FontWeight.bold),
+    return Focus(
+        onKeyEvent: (node, event) {
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.keyZ &&
+              history.isNotEmpty) {
+            _undoAction();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: Scaffold(
+          appBar: AppBar(
+            title: const Text('Scoring - Icons Test'),
+            backgroundColor: Colors.blue[800],
+            foregroundColor: Colors.white,
+            actions: [
+              TextButton(
+                onPressed: _openScorecard,
+                child: const Text(
+                  'SCORECARD',
+                  style: TextStyle(
+                      color: Colors.white, fontWeight: FontWeight.bold),
                 ),
               ),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12.0),
-              child: _buildActionBar(),
+              const SizedBox(width: 8),
+              TextButton(
+                onPressed: _resetScores,
+                child: const Text(
+                  'RESET',
+                  style: TextStyle(
+                      color: Colors.white, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          body: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Alternative button row for better visibility
+                // Container(
+                //   padding: const EdgeInsets.all(8.0),
+                //   color: Colors.grey[100],
+                //   child: Row(
+                //     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                //     children: [
+                //       ElevatedButton.icon(
+                //         onPressed: _openScorecard,
+                //         icon: const Icon(Icons.insert_chart_outlined),
+                //         label: const Text('Scorecard'),
+                //         style: ElevatedButton.styleFrom(
+                //           backgroundColor: Colors.green,
+                //           foregroundColor: Colors.white,
+                //         ),
+                //       ),
+                //     ],
+                //   ),
+                // ),
+                _buildTopScoreboard(
+                  battingTeam: currentBattingTeam,
+                  bowlingTeam: isTeamABatting ? widget.teamB : widget.teamA,
+                  score: battingScore,
+                  wickets: battingWkts,
+                  overs: battingOvers,
+                  balls: battingBalls,
+                ),
+                _buildTargetInfo(
+                    runsNeeded: runsNeeded, ballsRemaining: ballsRemaining),
+                _buildCurrentOverTimeline(),
+                _buildCurrentParticipants(),
+                if (isMatchOver)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12.0),
+                    child: Text(
+                      matchResult,
+                      style: const TextStyle(
+                          fontSize: 20, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12.0),
+                  child: _buildActionBar(),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
-    );
+          ),
+        ));
   }
 
   Widget _buildTopScoreboard({
@@ -1244,6 +1313,19 @@ class _ScorePageState extends State<ScorePage> {
                         Text(isFirstInnings ? 'End 1st Innings' : 'End Match'),
                   ),
                 ),
+                const SizedBox(width: 12),
+                OutlinedButton.icon(
+                  onPressed: history.isNotEmpty ? _undoAction : null,
+                  icon: const Icon(Icons.undo),
+                  label: Text('Undo (${history.length})'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor:
+                        history.isNotEmpty ? Colors.orange : Colors.grey,
+                    side: BorderSide(
+                      color: history.isNotEmpty ? Colors.orange : Colors.grey,
+                    ),
+                  ),
+                ),
               ],
             ),
           ],
@@ -1308,7 +1390,7 @@ class _ScorePageState extends State<ScorePage> {
             ElevatedButton(
               onPressed: () => Navigator.of(ctx).pop(r),
               style: ElevatedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(44)),
+                  minimumSize: const Size.fromHeight(20)),
               child: Text('$r',
                   style: const TextStyle(
                       fontSize: 16, fontWeight: FontWeight.w600)),
@@ -1336,7 +1418,7 @@ class _ScorePageState extends State<ScorePage> {
                     ],
                   ),
                 ),
-                _build3x3Grid(pickers, maxWidth: 340, buttonMinHeight: 44),
+                _build3x3Grid(pickers, maxWidth: 340, buttonMinHeight: 20),
                 const SizedBox(height: 12),
               ],
             ),
